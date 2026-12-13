@@ -16,7 +16,7 @@ dest=work/f'LightRec-{ver}-win64.msi'
 upgrade='{BD0FE28B-BC82-46F2-8B29-A625184938FD}'
 def guid(key):
     return '{'+str(uuid5(UUID(upgrade),key)).upper()+'}'
-product=guid('x64-path-'+ver)
+product=guid('x64-release-'+ver)
 files=[
   ('LightRecExe', root/'LightRec.exe', 'LightRec.exe'),
   ('License', src/'LICENSE', 'LICENSE'),
@@ -75,7 +75,7 @@ add('Property',[
   ('DefaultUIFont','Normal')
 ])
 add('Upgrade',[
- # Include the earlier local 1.5.0 package that had no directory selector.
+ # Replace earlier builds with the same version, including the 1.5.1 test package.
  (upgrade,None,ver,None,1|0x200,None,'LR_OLDER'),
  (upgrade,ver,None,None,2,None,'LR_NEWER')
 ])
@@ -158,7 +158,7 @@ welcome=m.Dialog(db,'Welcome',50,50,400,197,3,title,'Confirm','Confirm','Cancel'
 welcome.control('Logo','Icon',14,12,24,24,0x200001,None,'Brand',None,None)
 welcome.text('Title',47,14,330,24,3,'{\\Heading}安装轻录 LightRec')
 welcome.line('Line1',0,44,400,1)
-welcome.text('Info',16,54,368,16,3,'Windows 11 x64 · QSV / NVENC / AMF 本地测试版')
+welcome.text('Info',16,54,368,16,3,'Windows 11 x64 · Intel QSV / NVIDIA NVENC / AMD AMF（实验性支持）')
 welcome.text('Account',16,73,368,16,3,'仅为当前用户安装并创建快捷方式。不会自动录屏，麦克风默认关闭。')
 welcome.text('Label',16,100,368,16,3,'安装位置（建议使用独立文件夹）')
 welcome.control('Path','PathEdit',16,120,297,19,3,'INSTALLDIR',None,'Browse',None)

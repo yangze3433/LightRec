@@ -21,7 +21,7 @@ constexpr const wchar_t* encoderLabel(Encoder encoder) {
     switch (encoder) {
     case Encoder::Qsv: return L"Intel QSV";
     case Encoder::Nvenc: return L"NVIDIA NVENC";
-    case Encoder::Amf: return L"AMD AMF";
+    case Encoder::Amf: return L"AMD AMF（实验性）";
     default: return L"自动硬编码";
     }
 }

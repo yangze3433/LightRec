@@ -83,8 +83,6 @@ try {
     }
     if ($Target -in @('VideoTest','All')) {
         Invoke-BuildStep cl.exe ($flags + $video + @("$src\tests\video_test.cpp",'/Fe:video_test.exe') + $link)
-        $videoObjects = $video | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_)+'.obj' }
-        Invoke-BuildStep cl.exe ($flags + $videoObjects + @("$src\tests\gpu_check.cpp",'/Fe:LightRec-GPU-Check.exe') + $link + @('shell32.lib','uuid.lib'))
     }
     if ($Target -in @('EngineTest','All')) {
         Invoke-BuildStep cl.exe ($flags + @("$src\tests\motion.cpp",'/Fe:motion.exe','/link','user32.lib','gdi32.lib','dwmapi.lib'))

@@ -2,14 +2,14 @@
 
 Windows 11 x64 录屏与即时回放工具，按录制目标自动选择 Intel Quick Sync、NVIDIA NVENC 或 AMD AMF（实验性支持）硬件编码。可录整个显示器或单个游戏、程序窗口，支持按应用多选声音并混入麦克风。回放保存在内存，按下保存键才写出 MP4。
 
-**[下载 1.5.1 安装包](https://github.com/yangze3433/LightRec/releases/download/v1.5.1/LightRec-1.5.1-win64.msi)** · [便携版与显卡自检](https://github.com/yangze3433/LightRec/releases/download/v1.5.1/LightRec-1.5.1-win64.zip) · [校验文件与更新说明](https://github.com/yangze3433/LightRec/releases/tag/v1.5.1) · [旧版 1.4.1](https://github.com/yangze3433/LightRec/releases/tag/v1.4.1)
+**[下载 1.5.1 安装包](https://github.com/yangze3433/LightRec/releases/download/v1.5.1/LightRec-1.5.1-win64.msi)** · [下载 1.5.1 便携版](https://github.com/yangze3433/LightRec/releases/download/v1.5.1/LightRec-1.5.1-win64.zip) · [校验文件与更新说明](https://github.com/yangze3433/LightRec/releases/tag/v1.5.1) · [旧版 1.4.1](https://github.com/yangze3433/LightRec/releases/tag/v1.4.1)
 
 需要显卡支持 D3D11 NV12 视频处理和 H.264 硬件编码，并安装相应驱动。窗口采集建议使用无边框模式。安装包未签名。
 
 | 硬件编码器 | 已验证范围 |
 | --- | --- |
 | Intel Quick Sync | Arc A380 已实测录屏、回放和文件解码 |
-| NVIDIA NVENC | RTX 4060 Laptop GPU 通过 1080p60 自检，用户反馈录制恢复正常 |
+| NVIDIA NVENC | RTX 4060 Laptop GPU 用户反馈录制恢复正常 |
 | **AMD AMF（实验性支持）** | 通过离线模拟测试，尚未用 AMD 显卡实测。重要录制前请先试录并检查回放 |
 
 | 操作 | 默认快捷键 |
@@ -42,7 +42,7 @@ Windows 11，Core i3-12100F、Intel Arc A380。托盘待机测试使用正式版
 
 MSI 为当前用户安装。默认目录为 `%LOCALAPPDATA%\Programs\LightRec`，安装页可直接输入路径或点击「浏览」选择专用文件夹。需要免安装时，可解压 ZIP 运行。两种方式共用当前用户的配置。安装目录和视频保存目录互相独立。
 
-在主面板右下角或托盘菜单点「报错日志」查看 `%LOCALAPPDATA%\LightRec\logs\error.log`。日志仅保存在本机，记录报错时间、模块、错误说明和当时可用的视频参数。NVENC 采用同步锁定，逐项检查时间戳、帧类型及缓冲区。有效输出携带非零硬件状态时每次采集仅记一次警告。出错时按适配器 LUID 查询 Windows 驱动版本，随报错传递实际编码器。每份约 512 KiB，保留当前和上一份。反馈问题时请先检查内容，仅附上相关几行。
+在主面板右下角或托盘菜单点「报错日志」查看 `%LOCALAPPDATA%\LightRec\logs\error.log`。日志仅保存在本机，记录报错时间、模块、错误说明和当时可用的视频参数。NVENC 采用同步锁定，逐项检查时间戳、帧类型及缓冲区。有效输出携带非零硬件状态时每次采集仅记一次警告。出错时按适配器 LUID 查询 Windows 驱动版本，随报错传递实际编码器。每份约 512 KiB，保留当前和上一份。遇到问题可在 [GitHub Issues](https://github.com/yangze3433/LightRec/issues) 提交反馈。请注明轻录版本、显卡型号和复现步骤，隐去个人信息后仅附上相关日志行。
 
 ## 从源码构建
 
@@ -77,9 +77,7 @@ try {
 }
 ```
 
-## 1.5.1 自检
-
-`VideoTest` 构建目标会同时生成 `LightRec-GPU-Check.exe`。运行时测试每台显示器对应显卡的合成纹理编码，报告写到 `%LOCALAPPDATA%\LightRec\logs\gpu-check.txt` 并自动打开。测试命令 `.\LightRec-GPU-Check.exe --test` 改为只在当前工作目录生成报告。测试不读取桌面像素或音频，不检查实际游戏采集和解码质量。
+## AMD AMF 离线测试
 
 构建 VideoTest 后可运行 `.\tests\amf_offline\run.ps1` 检查 AMD 接口处理。测试使用模拟响应，覆盖时间戳、关键帧请求和错误处理，不能验证 AMD 硬件的实际编码结果。
 

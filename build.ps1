@@ -50,7 +50,29 @@ try {
         }
         $flags += "/I$Build"
     }
-    $video = @("$src\window_capture.cpp","$src\video.cpp","$src\cursor.cpp")
+    if ($Target -in @('App','UiTest','EngineTest','VideoTest','All')) {
+        # Only API headers are needed. Runtime DLLs come from the display driver.
+        $nv = "$Build\nv\nvEncodeAPI.h"
+        $amf = "$Build\amf.tgz"
+        $null = New-Item -ItemType Directory -Path "$Build\nv","$Build\amf\include" -Force
+        if (!(Test-Path -LiteralPath $nv)) {
+            Invoke-BuildStep curl.exe @('-fLsS','--max-time','90','https://raw.githubusercontent.com/FFmpeg/nv-codec-headers/n12.1.14.0/include/ffnvcodec/nvEncodeAPI.h','-o',"$nv.download")
+            Move-Item -LiteralPath "$nv.download" -Destination $nv
+        }
+        if ((Get-FileHash -LiteralPath $nv -Algorithm SHA256).Hash -ne 'DBDAA8BCBC2B9325BD24BC68B36170A8432411518040E8D4C8421608CF217425') {
+            throw 'Unexpected NVENC API 12.1 header checksum.'
+        }
+        if (!(Test-Path -LiteralPath $amf)) {
+            Invoke-BuildStep curl.exe @('-fLsS','--max-time','90','https://github.com/GPUOpen-LibrariesAndSDKs/AMF/releases/download/v1.4.35/AMF-headers-v1.4.35.tar.gz','-o',"$amf.download")
+            Move-Item -LiteralPath "$amf.download" -Destination $amf
+        }
+        if ((Get-FileHash -LiteralPath $amf -Algorithm SHA256).Hash -ne '2F24A97B08A7825168C75F852F4DA9AD7065545D5707D240623D367D38184985') {
+            throw 'Unexpected AMF 1.4.35 header archive checksum.'
+        }
+        Invoke-BuildStep tar.exe @('-xf',$amf,'-C',"$Build\amf\include",'--strip-components=2')
+        $flags += @("/I$Build\nv","/I$Build\amf\include")
+    }
+    $video = @("$src\window_capture.cpp","$src\video.cpp","$src\cursor.cpp","$src\qsv.cpp","$src\nvenc.cpp","$src\amf.cpp")
     $engine = $video + @("$src\audio.cpp","$src\mp4.cpp","$src\engine.cpp","$src\sound_picker.cpp")
     if ($Target -in @('AudioTest','All')) {
         Invoke-BuildStep cl.exe ($flags + @("$src\tests\sound_settings_test.cpp",'/Fe:sound_settings_test.exe','/link','ole32.lib') + $media)

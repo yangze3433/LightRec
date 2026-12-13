@@ -21,6 +21,7 @@ struct Status {
     int64_t frames{}, fresh{}, late{}, recorded{}, buffered{};
     int audioPeak{}, micPeak{};
     size_t bytes{};
+    Encoder encoder = Encoder::None;
     std::string device;
     bool active() const { return starting || recording || replay; }
 };

@@ -1,12 +1,37 @@
 #include "video.hpp"
+#include "h264.hpp"
+#include <array>
 #include "common.hpp"
 #include <fstream>
 #include <cstdio>
 #include <string>
 
+static_assert(lr::encoderFor(0x8086) == lr::Encoder::Qsv);
+static_assert(lr::encoderFor(0x10de) == lr::Encoder::Nvenc);
+static_assert(lr::encoderFor(0x1002) == lr::Encoder::Amf);
+static_assert(lr::encoderFor(0x1414) == lr::Encoder::None);
+
+void checkPackets() {
+    constexpr uint8_t idr[] = {0,0,0,1,9,16,0,0,1,0x67,100,0,0,1,0x68,1,0,0,1,6,9,0,0,0,1,0x65,7};
+    constexpr uint8_t delta[] = {0,0,0,1,0x41,0x88};
+    if (!lr::checkAccessUnit(idr, true) || lr::checkAccessUnit(delta, false))
+        throw std::runtime_error("Incorrect Annex B frame classification");
+    auto reject = [](std::span<const uint8_t> bytes) {
+        try { lr::checkAccessUnit(bytes,true); }
+        catch (const std::runtime_error&) { return; }
+        throw std::runtime_error("Invalid keyframe accepted");
+    };
+    reject({});
+    reject(delta);
+    reject(std::span(idr).subspan(11)); // missing SPS
+    reject(std::span(idr).first(11));   // no slice
+    reject(std::span(idr).last(6));     // missing both parameter sets
+}
+
 int main(int argc, char** argv) {
     try {
         SetConsoleOutputCP(CP_UTF8);
+        checkPackets();
         lr::VideoOptions opts;
         std::string mode = argc > 1 ? argv[1] : "pattern";
         opts.source = mode == "memory" ? lr::Source::Desktop :
@@ -30,6 +55,35 @@ int main(int argc, char** argv) {
             opts.source = lr::Source::Desktop;
             opts.window = uintptr_t(target);
             opts.process = GetCurrentProcessId();
+        }
+        if (mode=="adapters") {
+            // Exercise each attached display's actual encoder without capturing
+            // desktop pixels, audio, or writing clips.
+            std::vector<std::wstring> displays;
+            EnumDisplayMonitors(nullptr,nullptr,[](HMONITOR mon,HDC,LPRECT,LPARAM data)->BOOL {
+                MONITORINFOEXW m{};
+                m.cbSize=sizeof(m);
+                if (GetMonitorInfoW(mon,&m))
+                    reinterpret_cast<std::vector<std::wstring>*>(data)->emplace_back(m.szDevice);
+                return TRUE;
+            },LPARAM(&displays));
+            int passed=0;
+            for (const auto& display:displays) {
+                opts.monitor=display;
+                try {
+                    lr::Video video(opts);
+                    for (int i=0;i<122;i++) {
+                        auto frame=video.next(i==33);
+                        if ((i==0 || i==33) && !frame.idr)
+                            throw std::runtime_error("Requested keyframe missing");
+                    }
+                    printf("PASS %s %s\n",lr::utf8(display).c_str(),video.description().c_str());
+                    ++passed;
+                } catch(const std::exception& e) {
+                    fprintf(stderr,"FAIL %s %s\n",lr::utf8(display).c_str(),e.what());
+                }
+            }
+            return passed && size_t(passed)==displays.size() ? 0 : 1;
         }
         int frames = argc > 2 ? std::stoi(argv[2]) : 181;
         auto t0 = lr::qpc();

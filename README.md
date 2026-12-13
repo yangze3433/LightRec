@@ -1,8 +1,8 @@
 # 轻录 LightRec
 
-Windows 11 x64 录屏与即时回放工具，使用 Intel Quick Sync 硬件编码。可录整个显示器或单个游戏、程序窗口，支持按应用多选声音并混入麦克风。回放保存在内存，按下保存键才写出 MP4。
+Windows 11 x64 录屏与即时回放工具，按录制目标自动选择 Intel Quick Sync、NVIDIA NVENC 或 AMD AMF 硬件编码。可录整个显示器或单个游戏、程序窗口，支持按应用多选声音并混入麦克风。回放保存在内存，按下保存键才写出 MP4。
 
-**硬件要求**　已在 Intel Arc A380 上验证。主屏需连接到支持 H.264 低功耗编码的 Intel 显卡，需安装相应驱动。仅有 NVIDIA 或 AMD 显卡的机器暂不支持。窗口采集建议使用无边框模式。
+**1.5.0 硬件适配预览**　需要显卡支持 D3D11 NV12 视频处理和 H.264 硬件编码，并安装配套驱动。Intel Arc A380 已做录制及回放实测。NVENC 和 AMF 已编译、待对应显卡实测。窗口采集建议使用无边框模式。
 
 | 操作 | 默认快捷键 |
 | --- | --- |
@@ -26,7 +26,21 @@ Windows 11 x64 录屏与即时回放工具，使用 Intel Quick Sync 硬件编�
 .\build.ps1 -Target UiTest
 ```
 
-首次构建从 [Intel libvpl v2.15.0](https://github.com/intel/libvpl/tree/v2.15.0) 获取源码，按脚本里的 SHA-256 核验后静态编译调度库。运行时只选 Intel 显卡驱动提供的 mfx-gen 硬件运行库。MIT 许可全文在 [Intel-VPL-LICENSE.txt](Intel-VPL-LICENSE.txt)，也嵌入了 EXE 资源 104。正式文件名为 LightRec.exe。带 Test 后缀的是仅使用生成画面和测试音的界面测试程序。
+首次构建从 [Intel libvpl v2.15.0](https://github.com/intel/libvpl/tree/v2.15.0) 获取源码，按脚本里的 SHA-256 核验后静态编译调度库。Intel 路径只选驱动提供的 mfx-gen 硬件运行库。MIT 许可全文在 [Intel-VPL-LICENSE.txt](Intel-VPL-LICENSE.txt)，也嵌入了 EXE 资源 104。正式文件名为 LightRec.exe。带 Test 后缀的是仅使用生成画面和测试音的界面测试程序。
+
+## 1.5 自动硬件编码
+
+| 录制屏幕所在显卡 | 编码器 | 配置 |
+| --- | --- | --- |
+| Intel | QSV | VPL、低功耗 TU7、支持时跳过未更新的宏块 |
+| NVIDIA | NVENC | API 12.1、P1、超低延迟、单遍 VBR |
+| AMD | AMF | AMF 1.4.35、Speed、超低延迟 CBR |
+
+构建视频模块时，脚本下载并校验 [NVENC 头文件](https://github.com/FFmpeg/nv-codec-headers/tree/n12.1.14.0) 和 [AMD AMF 头文件](https://github.com/GPUOpen-LibrariesAndSDKs/AMF/releases/tag/v1.4.35)。编译不要求安装这些显卡。运行时只打开当前屏幕对应的编码器，NVIDIA 和 AMD 的驱动库从系统目录按需加载。
+
+用 DXGI 输出定位显卡。窗口取采集开始时所在的显示器，跨屏后需要重新开始才会重新选卡。三条路径均使用同一 D3D11 设备上的 NV12 纹理，关闭 B 帧，一次只提交一个待完成帧。NVENC 循环使用四个压缩输出缓冲区，AMF 等待输入纹理释放。帧间时钟与硬件编码重叠，CPU 只读取压缩码流。每个 IDR 必须带 SPS/PPS，以便回放独立解码。不尝试跨显卡搬运画面或转为 CPU 视频编码。
+
+构建 VideoTest 后从构建目录运行 `.\video_test.exe adapters`，按每个已连接显示器测试实际编码器及强制 IDR。测试使用合成纹理，不采集屏幕和声音，不写视频。再运行下文的 `verify.py` 在主屏对应显卡上检查 MP4 录制与回放。
 
 ## 1.4 分辨率和帧率
 
@@ -48,8 +62,8 @@ sound_picker.cpp 枚举各播放设备上的音频会话，按进程文件名聚
 
 ## 编码和回放
 
-- `video.cpp / video.hpp` 找到主显示器所在的 Intel DXGI 适配器，获取 BGRA 桌面纹理。D3D11 视频处理器一次完成目标矩形、BT.709 转换和 NV12 写入，直接将 VPL 视频处理输出池的纹理送进 QSV。输入画面不回读到 CPU。可对照微软的 [Desktop Duplication API](https://learn.microsoft.com/windows/win32/direct3ddxgi/desktop-dup-api) 与 Intel 的 [表面分配接口](https://intel.github.io/libvpl/latest/API_ref/VPL_func_mem.html)。
-- 当前驱动的编码器输入池纹理没有渲染目标标志。改用 VPP 输出池后移除了一次全帧显存复制。VPL 只分配纹理，实际缩放由 D3D11 完成。设备使用同一上下文和多线程保护，编码深度 1，关闭 B 帧。每秒强制一个独立关键帧，任一功能从关闭切到开启时也会请求关键帧。
+- `video.cpp / video.hpp` 找到录制目标所在的 DXGI 适配器，获取 BGRA 桌面纹理。D3D11 视频处理器一次完成目标矩形、BT.709 转换和 NV12 写入，直接将显存纹理送进对应的编码器。输入画面不回读到 CPU。可对照微软的 [Desktop Duplication API](https://learn.microsoft.com/windows/win32/direct3ddxgi/desktop-dup-api) 与 Intel 的 [表面分配接口](https://intel.github.io/libvpl/latest/API_ref/VPL_func_mem.html)。
+- Intel 在 A380 上的编码器输入池纹理没有渲染目标标志。改用 VPP 输出池后移除了一次全帧显存复制。VPL 只分配纹理，实际缩放由 D3D11 完成。设备使用同一上下文和多线程保护，编码深度 1，关闭 B 帧。每秒强制一个独立关键帧，任一功能从关闭切到开启时也会请求关键帧。
 - 75 Hz 真机复现过每两次采集就有一次 DXGI 超时的问题。缩放提交后立刻归还桌面帧，允许系统在编码期间更新桌面。下次读取允许等待 3 ms。实际连续刷新测试从 12 秒 360 次更新提高到 60 秒 3,600 次更新。静止和鼠标单独变化且未启用鼠标合成时复用显卡上的图像。驱动支持时以 SkipFrame 编码跳过宏块，保留固定输出时基。
 - `cursor.cpp / cursor.hpp` 只在用户开启录制鼠标后初始化。DXGI 单独提供指针时使用预编译着色器合成。只移动指针时恢复旧矩形，桌面更新时才复制整帧。原画面自带的光标保持不变。
 - `audio.cpp / audio.hpp` 复用采集线程，使用 WASAPI 采集所选声源和 Windows AAC-LC 编码器。音频以 48 kHz 样本计数，与 QPC 对齐。每视频帧的立体声样本数为 48,000 除以帧率，每 AAC 包 1,024 个样本。对齐最近的包边界时起点最多错开半包，约 10.67 ms。无声设备短暂不发包时允许 30 ms 到达延迟，之后只补缺失的静音。接口参考 [WASAPI GetBuffer](https://learn.microsoft.com/windows/win32/api/audioclient/nf-audioclient-iaudiocaptureclient-getbuffer) 与 [AAC Encoder](https://learn.microsoft.com/windows/win32/medfound/aac-encoder)。
@@ -83,6 +97,7 @@ $bin = Join-Path $env:TEMP 'LightRecBuild'
 Push-Location -LiteralPath $bin
 try {
     .\hotkeys_test.exe
+    .\video_test.exe adapters
     .\video_test.exe isolation 30
     .\video_test.exe pattern 360
 } finally {

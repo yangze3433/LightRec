@@ -6,11 +6,8 @@
 #include <d3d10.h>
 #include <dxgi1_2.h>
 #include <wrl/client.h>
-#pragma warning(push)
-#pragma warning(disable:4201)
-#include <vpl/mfxdispatcher.h>
-#include <vpl/mfxvideo.h>
-#pragma warning(pop)
+#include "gpu_encoder.hpp"
+#include "h264.hpp"
 #include <algorithm>
 #include <array>
 
@@ -29,53 +26,6 @@ struct Timer {
         wait.QuadPart = -std::max<int64_t>(1, remaining * 10'000'000 / freq());
         if (!SetWaitableTimer(handle, &wait, 0, nullptr, nullptr, FALSE)) winError("启动录屏时钟失败");
         if (WaitForSingleObject(handle, INFINITE) != WAIT_OBJECT_0) winError("录屏时钟异常");
-    }
-};
-
-void vplCheck(mfxStatus code, const char* where) {
-    if (code != MFX_ERR_NONE)
-        throw std::runtime_error(std::format("{} (Intel VPL {})", where, int(code)));
-}
-
-struct Qsv {
-    mfxLoader loader = MFXLoad();
-    mfxSession session{};
-    mfxFrameSurface1* surface{};
-    bool initialized = false;
-    bool vppInitialized = false;
-    ~Qsv() {
-        if (initialized) MFXVideoENCODE_Close(session);
-        if (surface) surface->FrameInterface->Release(surface);
-        if (vppInitialized) MFXVideoVPP_Close(session);
-        if (session) MFXClose(session);
-        if (loader) MFXUnload(loader);
-    }
-
-    void property(const char* name, mfxVariant v) {
-        auto config = MFXCreateConfig(loader);
-        if (!config) throw std::runtime_error("无法配置 Intel 硬件编码器");
-        vplCheck(MFXSetConfigFilterProperty(config, reinterpret_cast<const mfxU8*>(name), v), name);
-    }
-    void number(const char* name, mfxU32 value) {
-        mfxVariant v{};
-        v.Type = MFX_VARIANT_TYPE_U32;
-        v.Data.U32 = value;
-        property(name, v);
-    }
-    void open(ID3D11Device* device, UINT adapterIndex) {
-        if (!loader) throw std::runtime_error("无法加载 Intel VPL");
-        // Match the DXGI adapter driving the desktop. Only the hardware runtime is eligible.
-        number("mfxImplDescription.Impl", MFX_IMPL_TYPE_HARDWARE);
-        number("mfxImplDescription.VendorID", 0x8086);
-        number("mfxImplDescription.AccelerationMode", MFX_ACCEL_MODE_VIA_D3D11);
-        number("mfxImplDescription.ApiVersion.Version", (2u << 16) | 2u);
-        number("DXGIAdapterIndex", adapterIndex);
-        mfxVariant name{};
-        name.Type = MFX_VARIANT_TYPE_PTR;
-        name.Data.Ptr = const_cast<char*>("mfx-gen");
-        property("mfxImplDescription.ImplName", name);
-        vplCheck(MFXCreateSession(loader, 0, &session), "未找到 Intel 硬件编码器，请检查显卡驱动");
-        vplCheck(MFXVideoCORE_SetHandle(session, MFX_HANDLE_D3D11_DEVICE, device), "绑定 D3D11 设备失败");
     }
 };
 
@@ -112,8 +62,8 @@ struct Video::Impl {
     Capture capture;
     std::unique_ptr<WindowCapture> window;
     std::unique_ptr<Cursor> cursor;
-    Qsv qsv;
-    ComPtr<ID3D11Texture2D> encodeTarget;
+    Encoder kind = Encoder::None;
+    std::unique_ptr<GpuEncoder> encoder;
     ComPtr<ID3D11VideoProcessorOutputView> output;
     ComPtr<ID3D11VideoProcessorInputView> input;
     ID3D11Texture2D* inputResource{}; // kept alive by the input view
@@ -124,11 +74,8 @@ struct Video::Impl {
     int sw{}, sh{};
     UINT adapterIndex{};
     std::string info;
-    std::unique_ptr<mfxU8[]> buffer;
-    mfxBitstream bits{};
     int64_t index = 0;
     int sinceIdr = options.fps;
-    bool canSkip = false;
 
     explicit Impl(VideoOptions opts) : options(opts) {
         findDisplay();
@@ -141,7 +88,11 @@ struct Video::Impl {
     void findDisplay() {
         ComPtr<IDXGIFactory1> factory;
         check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "创建 DXGI 工厂失败");
-        const HMONITOR primary = MonitorFromPoint(POINT{0,0}, MONITOR_DEFAULTTOPRIMARY);
+        const bool byWindow = options.source == Source::Desktop && options.window;
+        const HMONITOR target = byWindow
+            ? MonitorFromWindow(reinterpret_cast<HWND>(options.window), MONITOR_DEFAULTTONULL)
+            : MonitorFromPoint(POINT{0,0}, MONITOR_DEFAULTTOPRIMARY);
+        if (!target) throw std::runtime_error("目标窗口已关闭，请重新选择录制源");
         for (UINT i = 0;; ++i) {
             ComPtr<IDXGIAdapter1> adapter;
             auto hr = factory->EnumAdapters1(i, &adapter);
@@ -149,7 +100,7 @@ struct Video::Impl {
             check(hr, "查询显卡失败");
             DXGI_ADAPTER_DESC1 desc{};
             check(adapter->GetDesc1(&desc), "读取显卡信息失败");
-            if (desc.VendorId != 0x8086 || (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) continue;
+            if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) continue;
             for (UINT j = 0;; ++j) {
                 ComPtr<IDXGIOutput> display;
                 hr = adapter->EnumOutputs(j, &display);
@@ -157,9 +108,12 @@ struct Video::Impl {
                 check(hr, "查询显示器失败");
                 DXGI_OUTPUT_DESC d{};
                 check(display->GetDesc(&d), "读取显示器失败");
-                if (!d.AttachedToDesktop || (options.monitor.empty() ? d.Monitor != primary : options.monitor != d.DeviceName)) continue;
-                if (d.Rotation != DXGI_MODE_ROTATION_IDENTITY)
-                    throw std::runtime_error("目前仅支持未旋转的主显示器");
+                if (!d.AttachedToDesktop || ((byWindow || options.monitor.empty()) ? d.Monitor != target : options.monitor != d.DeviceName)) continue;
+                kind = encoderFor(desc.VendorId);
+                if (kind == Encoder::None)
+                    throw std::runtime_error(std::format("所选屏幕的显卡 {} 不支持 QSV、NVENC 或 AMF", utf8(desc.Description)));
+                if (!byWindow && d.Rotation != DXGI_MODE_ROTATION_IDENTITY)
+                    throw std::runtime_error("目前仅支持未旋转的显示器");
                 adapterIndex = i;
                 check(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr,
                     D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
@@ -169,13 +123,13 @@ struct Video::Impl {
                 mt->SetMultithreadProtected(TRUE);
                 check(device.As(&video), "显卡缺少视频处理器");
                 check(ctx.As(&vc), "视频处理上下文不可用");
-                if (options.source == Source::Desktop && options.window) {
+                if (byWindow) {
                     window = std::make_unique<WindowCapture>(reinterpret_cast<HWND>(options.window),
                                   options.process,device.Get(),options.pointer,sw,sh);
                 } else if (options.source == Source::Desktop) {
                     ComPtr<IDXGIOutput1> out;
                     check(display.As(&out), "显示器不支持 DXGI 捕获");
-                    check(out->DuplicateOutput(device.Get(), &capture.dup), "无法捕获主屏，请检查锁屏或其他采集程序");
+                    check(out->DuplicateOutput(device.Get(), &capture.dup), "无法捕获所选屏幕，请检查锁屏或其他采集程序");
                     DXGI_OUTDUPL_DESC dd{};
                     capture.dup->GetDesc(&dd);
                     sw = int(dd.ModeDesc.Width);
@@ -189,90 +143,19 @@ struct Video::Impl {
                 return;
             }
         }
-        throw std::runtime_error("找不到所选显示器或设备未连接到 Intel 显卡");
+        throw std::runtime_error("找不到所选显示器对应的硬件显卡，请检查显示连接");
     }
 
     void openEncoder() {
-        qsv.open(device.Get(), adapterIndex);
-        mfxExtVideoSignalInfo signal{};
-        signal.Header = {MFX_EXTBUFF_VIDEO_SIGNAL_INFO, sizeof(signal)};
-        signal.VideoFormat = 5;
-        signal.ColourDescriptionPresent = 1;
-        signal.ColourPrimaries = signal.TransferCharacteristics = signal.MatrixCoefficients = 1; // BT.709
-        mfxExtCodingOption2 coding{};
-        coding.Header = {MFX_EXTBUFF_CODING_OPTION2, sizeof(coding)};
-        coding.SkipFrame = MFX_SKIPFRAME_INSERT_DUMMY;
-        mfxExtBuffer* ext[] = {&signal.Header, &coding.Header};
-
-        mfxVideoParam p{};
-        p.AsyncDepth = 1;
-        p.IOPattern = MFX_IOPATTERN_IN_VIDEO_MEMORY;
-        p.NumExtParam = 2;
-        p.ExtParam = ext;
-        auto& m = p.mfx;
-        m.CodecId = MFX_CODEC_AVC;
-        m.CodecProfile = MFX_PROFILE_AVC_HIGH;
-        m.CodecLevel = MFX_LEVEL_AVC_42;
-        m.TargetUsage = MFX_TARGETUSAGE_BEST_SPEED;
-        m.LowPower = MFX_CODINGOPTION_ON;
-        m.GopPicSize = mfxU16(options.fps);
-        m.GopRefDist = 1;
-        m.GopOptFlag = MFX_GOP_CLOSED;
-        m.NumRefFrame = 1;
-        m.IdrInterval = 0;
-        m.RateControlMethod = MFX_RATECONTROL_VBR;
-        m.TargetKbps = mfxU16(options.mbps * 1000);
-        m.MaxKbps = mfxU16(options.mbps * 1500);
-        auto& f = m.FrameInfo;
-        f.FourCC = MFX_FOURCC_NV12;
-        f.ChromaFormat = MFX_CHROMAFORMAT_YUV420;
-        f.PicStruct = MFX_PICSTRUCT_PROGRESSIVE;
-        // AVC surfaces are macroblock-aligned. Keep the visible area exact.
-        f.Width = mfxU16((options.width + 15) & ~15);
-        f.Height = mfxU16((options.height + 15) & ~15);
-        f.CropW = mfxU16(options.width);
-        f.CropH = mfxU16(options.height);
-        f.FrameRateExtN = mfxU32(options.fps);
-        f.FrameRateExtD = 1;
-        f.AspectRatioW = f.AspectRatioH = 1;
-        auto query = MFXVideoENCODE_Query(qsv.session, &p, &p);
-        if (query != MFX_WRN_INCOMPATIBLE_VIDEO_PARAM) vplCheck(query, "查询硬件 H.264 参数失败");
-        auto init = MFXVideoENCODE_Init(qsv.session, &p);
-        if (init != MFX_WRN_INCOMPATIBLE_VIDEO_PARAM) vplCheck(init, "初始化硬件 H.264 失败");
-        qsv.initialized = true;
-        vplCheck(MFXVideoENCODE_GetVideoParam(qsv.session, &p), "核对硬件编码参数失败");
-        if (m.CodecId != MFX_CODEC_AVC || m.GopRefDist != 1 || f.CropW != options.width || f.CropH != options.height ||
-            f.FrameRateExtN != mfxU32(options.fps) * f.FrameRateExtD || f.FourCC != MFX_FOURCC_NV12 ||
-            m.LowPower != MFX_CODINGOPTION_ON || p.IOPattern != MFX_IOPATTERN_IN_VIDEO_MEMORY)
-            throw std::runtime_error(std::format("驱动不支持 {}×{} {} FPS 低功耗硬件编码",
-                                                options.width, options.height, options.fps));
-        canSkip = coding.SkipFrame == MFX_SKIPFRAME_INSERT_DUMMY;
-        bits.MaxLength = std::max(1024u * 1024u, unsigned(m.BufferSizeInKB) * 1024u * std::max(1u, unsigned(m.BRCParamMultiplier)));
-        buffer = std::make_unique_for_overwrite<mfxU8[]>(bits.MaxLength);
-        bits.Data = buffer.get();
-        mfxVersion ver{};
-        vplCheck(MFXQueryVersion(qsv.session, &ver), "读取 Intel 编码器版本失败");
-        // Allocate from the VPP output pool: unlike encoder-owned NV12 inputs,
-        // these surfaces are D3D11 render targets and can be fed directly to QSV.
-        // D3D11 performs the actual blit, so VPL never runs a second conversion.
-        mfxVideoParam vpp{};
-        vpp.IOPattern = MFX_IOPATTERN_IN_VIDEO_MEMORY | MFX_IOPATTERN_OUT_VIDEO_MEMORY;
-        vpp.AsyncDepth = 1;
-        vpp.vpp.In = vpp.vpp.Out = f;
-        vpp.vpp.In.FourCC = MFX_FOURCC_RGB4;
-        vpp.vpp.In.ChromaFormat = MFX_CHROMAFORMAT_YUV444;
-        vplCheck(MFXVideoVPP_Init(qsv.session, &vpp), "初始化显卡视频处理器失败");
-        qsv.vppInitialized = true;
-        vplCheck(MFXMemory_GetSurfaceForVPPOut(qsv.session, &qsv.surface), "获取共享 NV12 纹理失败");
-        mfxHDL handle{};
-        mfxResourceType type{};
-        vplCheck(qsv.surface->FrameInterface->GetNativeHandle(qsv.surface, &handle, &type), "读取显卡纹理失败");
-        if (type != MFX_RESOURCE_DX11_TEXTURE) throw std::runtime_error("显卡未提供 D3D11 纹理");
-        D3D11_TEXTURE2D_DESC td{};
-        encodeTarget = static_cast<ID3D11Texture2D*>(handle);
-        encodeTarget->GetDesc(&td);
-        info += std::format(" | Intel QSV H.264 LP TU{} {}kbps | VPL {}.{} NV12 {}x{} shared | skip={} q={} i={}",
-            m.TargetUsage, m.TargetKbps, ver.Major, ver.Minor, td.Width, td.Height, canSkip, int(query), int(init));
+        // The encoder must consume this device's video-processor output directly.
+        switch (kind) {
+        case Encoder::Qsv: encoder = openQsv(device.Get(), adapterIndex, options, info); return;
+        case Encoder::Nvenc: encoder = openNvenc(device.Get(), options); break;
+        case Encoder::Amf: encoder = openAmf(device.Get(), options); break;
+        default: throw std::runtime_error("未找到受支持的硬编码器");
+        }
+        info += std::format(" | {} H.264 {}kbps | D3D11 NV12 shared",
+                            utf8(encoderLabel(kind)), options.mbps * 1000);
     }
 
     void openProcessor() {
@@ -304,7 +187,7 @@ struct Video::Impl {
         vc1->VideoProcessorSetOutputColorSpace1(vp, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709);
         D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC od{};
         od.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
-        check(video->CreateVideoProcessorOutputView(encodeTarget.Get(),
+        check(video->CreateVideoProcessorOutputView(encoder->target(),
                                                     enumerator.Get(), &od, &output), "创建 NV12 视频视图失败");
     }
 
@@ -409,7 +292,7 @@ struct Video::Impl {
         stream.Enable = TRUE;
         stream.pInputSurface = input.Get();
         check(vc->VideoProcessorBlt(proc.Get(), output.Get(), 0, 1, &stream), "显卡缩放及色彩转换失败");
-        // Let DWM produce the next image while QSV encodes. Holding the frame
+        // Let DWM produce the next image while the GPU encodes. Holding the frame
         // until the next acquisition halved the update rate on the 75 Hz Arc display.
         if (window) window->release();
         else capture.release();
@@ -417,42 +300,21 @@ struct Video::Impl {
     }
 
     Frame next(bool forceIdr, bool repeat, int64_t deadline) {
-        // AsyncDepth 1 and no B frames. Only overwrite this surface after SyncOperation.
-        auto* s = qsv.surface;
-        if (s->Data.Locked) throw std::runtime_error("编码器未释放上帧纹理");
-        bool fresh = !repeat && update();
-        bool key = forceIdr || sinceIdr >= options.fps;
-        s->Data.TimeStamp = index * (90000 / options.fps);
-        mfxEncodeCtrl ctrl{};
-        if (key) ctrl.FrameType = MFX_FRAMETYPE_IDR | MFX_FRAMETYPE_I | MFX_FRAMETYPE_REF;
-        else if (!fresh && canSkip) ctrl.SkipFrame = 1;
-        bits.DataLength = bits.DataOffset = 0;
-        mfxSyncPoint sync{};
-        auto status = MFXVideoENCODE_EncodeFrameAsync(qsv.session, &ctrl, s, &bits, &sync);
-        if (status == MFX_WRN_DEVICE_BUSY) {
-            // A busy device has not accepted this frame. Limit backpressure to one frame period.
-            const auto until = qpc() + freq() / options.fps;
-            do {
-                Sleep(1);
-                status = MFXVideoENCODE_EncodeFrameAsync(qsv.session, &ctrl, s, &bits, &sync);
-            } while (status == MFX_WRN_DEVICE_BUSY && qpc() < until);
-        }
-        vplCheck(status, "提交硬件编码帧失败");
-        // Let the hardware work during the existing frame wait before polling completion.
+        const bool fresh = !repeat && update();
+        const bool key = forceIdr || sinceIdr >= options.fps;
+        encoder->submit(key, index, fresh);
         if (deadline) timer.until(deadline);
-        vplCheck(MFXVideoCORE_SyncOperation(qsv.session, sync, 2000), "硬件编码未按时完成");
-        bool idr = (bits.FrameType & MFX_FRAMETYPE_IDR) != 0;
-        if (!bits.DataLength || (key && !idr) || (bits.FrameType & MFX_FRAMETYPE_B))
-            throw std::runtime_error("编码器输出缺帧或关键帧异常");
+        auto bytes = encoder->receive();
+        const bool idr = checkAccessUnit(bytes, key);
         sinceIdr = idr ? 1 : sinceIdr + 1;
         ++index;
-        const auto* start = bits.Data + bits.DataOffset;
-        return {std::vector<uint8_t>(start, start + bits.DataLength), idr, fresh};
+        return {std::move(bytes), idr, fresh};
     }
 };
 
 Video::Video(VideoOptions options) : impl_(std::make_unique<Impl>(options)) {}
 Video::~Video() = default;
 Frame Video::next(bool forceIdr, bool repeat, int64_t deadline) { return impl_->next(forceIdr, repeat, deadline); }
+Encoder Video::encoder() const { return impl_->kind; }
 std::string Video::description() const { return impl_->info; }
 }

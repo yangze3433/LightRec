@@ -216,6 +216,7 @@ struct Session {
 
     explicit Session(const Options& options, std::function<void(Notice, bool)> notify)
         : opt(options), samplesPerFrame(48000 / options.video.fps), disk(std::move(notify)), video(options.video) {
+        state.encoder = video.encoder();
         state.device = video.description();
         if (opt.audio.enabled()) {
             media.start();

@@ -1,4 +1,5 @@
 #include "mp4.hpp"
+#include "h264.hpp"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -237,17 +238,6 @@ struct Boxes {
         });
     }
 };
-
-// Return the first byte after a 00 00 01 or 00 00 00 01 delimiter.
-const uint8_t* nextNal(const uint8_t* p, const uint8_t* end) {
-    if (end - p < 3) return nullptr;
-    for (p += 2; p < end; ++p) {
-        p = static_cast<const uint8_t*>(std::memchr(p, 1, end - p));
-        if (!p) break;
-        if (!p[-1] && !p[-2]) return p + 1;
-    }
-    return nullptr;
-}
 
 void parameter(Buffer& saved, Bytes nal) {
     if (nal.size() > UINT16_MAX) throw std::runtime_error("H.264 参数集长度无效");

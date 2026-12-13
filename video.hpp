@@ -7,6 +7,23 @@
 namespace lr {
 constexpr int FPS = 60, WIDTH = 1920, HEIGHT = 1080;
 constexpr int SAMPLES_PER_FRAME = 48000 / FPS;
+enum class Encoder { None, Qsv, Nvenc, Amf };
+constexpr Encoder encoderFor(uint32_t vendor) {
+    switch (vendor) {
+    case 0x8086: return Encoder::Qsv;
+    case 0x10de: return Encoder::Nvenc;
+    case 0x1002: return Encoder::Amf;
+    default: return Encoder::None;
+    }
+}
+constexpr const wchar_t* encoderLabel(Encoder encoder) {
+    switch (encoder) {
+    case Encoder::Qsv: return L"Intel QSV";
+    case Encoder::Nvenc: return L"NVIDIA NVENC";
+    case Encoder::Amf: return L"AMD AMF";
+    default: return L"自动硬编码";
+    }
+}
 enum class Source { Desktop, Pattern, Still, Stress };
 
 struct VideoOptions {
@@ -32,6 +49,7 @@ public:
     ~Video();
     Frame next(bool forceIdr, bool repeat = false, int64_t deadline = 0);
     std::string description() const;
+    Encoder encoder() const;
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

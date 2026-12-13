@@ -101,6 +101,10 @@ struct App {
         int id = status.recording ? 102 : status.replay ? 103 : 101;
         data.hIcon = icon(id, GetSystemMetricsForDpi(SM_CXSMICON,dpi));
         std::wstring tip = L"轻录 · " + mode() + L"\n右键查看录制与回放操作";
+        if (status.recording || status.replay)
+            tip = std::format(L"轻录 · {}\n{} · {}p {} FPS\n{}",
+                mode(),lr::encoderLabel(status.encoder),options.video.height,options.video.fps,
+                lr::wide(status.device.substr(0,status.device.find(" | "))));
         wcsncpy_s(data.szTip, tip.c_str(), _TRUNCATE);
         SendMessageW(hwnd, WM_SETICON, ICON_SMALL, LPARAM(data.hIcon));
         if (Shell_NotifyIconW(create ? NIM_ADD : NIM_MODIFY,&data)) {
@@ -385,11 +389,11 @@ struct App {
         } else if (trayError) {
             c.text(L"系统托盘不可用，最小化后请从任务栏恢复。",24,419,504,31,12,RED);
         } else {
-            std::wstring hint = L"最小化到托盘，关闭窗口将保存录制并退出。";
+            std::wstring hint = L"自动选择硬编码器    ·    最小化到托盘，关闭窗口退出。";
             if (closing) hint = L"正在完成写入，请稍候…";
             else if (locked()) {
-                hint = std::format(L"已采集 {} 帧    ·    超时补帧 {}    ·    停止录制和回放后可调码率",
-                                   status.fresh,status.late);
+                hint = std::format(L"{}    ·    已采集 {} 帧    ·    超时补帧 {}",
+                                   lr::encoderLabel(status.encoder),status.fresh,status.late);
             }
             c.text(hint,24,419,footerWidth,31,12,DIM);
         }

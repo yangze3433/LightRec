@@ -1,0 +1,91 @@
+#include "video.hpp"
+#include "common.hpp"
+#include <fstream>
+#include <cstdio>
+#include <string>
+
+int main(int argc, char** argv) {
+    try {
+        SetConsoleOutputCP(CP_UTF8);
+        lr::VideoOptions opts;
+        std::string mode = argc > 1 ? argv[1] : "pattern";
+        opts.source = mode == "memory" ? lr::Source::Desktop :
+                      mode == "still" ? lr::Source::Still : lr::Source::Pattern;
+        opts.crop = mode == "crop";
+        HWND target{};
+        // A stale selection must never turn a synthetic run into a real capture.
+        if (mode == "isolation") opts.window = 1;
+        if (mode == "window") {
+            WNDCLASSW wc{};
+            wc.hInstance = GetModuleHandleW(nullptr);
+            wc.lpfnWndProc = DefWindowProcW;
+            wc.lpszClassName = L"LightRec.TestSource";
+            wc.hbrBackground = CreateSolidBrush(RGB(0,190,45));
+            if (!RegisterClassW(&wc)) lr::winError("Register test window");
+            target = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, wc.lpszClassName,
+                L"LightRec test",WS_POPUP,10,10,320,180,nullptr,nullptr,wc.hInstance,nullptr);
+            if (!target) lr::winError("Create test window");
+            ShowWindow(target,SW_SHOWNOACTIVATE);
+            UpdateWindow(target);
+            opts.source = lr::Source::Desktop;
+            opts.window = uintptr_t(target);
+            opts.process = GetCurrentProcessId();
+        }
+        int frames = argc > 2 ? std::stoi(argv[2]) : 181;
+        auto t0 = lr::qpc();
+        lr::Video video(opts);
+        auto start = lr::qpc();
+        printf("%s | init %.2fms\n", video.description().c_str(), (start-t0)*1000.0/lr::freq());
+        std::ofstream file;
+        if (opts.source != lr::Source::Desktop || target) {
+            file.exceptions(std::ios::badbit | std::ios::failbit);
+            file.open(mode + ".h264", std::ios::binary);
+        }
+        int fresh = 0, idr = 0;
+        size_t n = 0;
+        for (int i=0; i<frames; ++i) {
+            if (opts.source == lr::Source::Desktop) {
+                auto ms = (start + i * lr::freq() / lr::FPS - lr::qpc()) * 1000 / lr::freq();
+                if (ms > 0) Sleep(DWORD(ms));
+            }
+            if (target) {
+                if (i == 12) {
+                    auto cover = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,L"STATIC",L"",
+                        WS_POPUP | SS_BLACKRECT,0,0,360,300,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+                    ShowWindow(cover,SW_SHOWNOACTIVATE);
+                    UpdateWindow(cover);
+                }
+                if (i == 30) SetWindowPos(target,nullptr,0,0,240,240,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+                auto dc = GetDC(target);
+                RECT rect{};
+                GetClientRect(target,&rect);
+                SetDCBrushColor(dc,RGB(0,150+i,45));
+                FillRect(dc,&rect,HBRUSH(GetStockObject(DC_BRUSH)));
+                ReleaseDC(target,dc);
+                GdiFlush();
+                MSG msg;
+                while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+            }
+            auto f = video.next(i == 75);
+            if (f.idr) {
+                ++idr;
+                printf("IDR %d %zu bytes\n", i, f.bytes.size());
+            }
+            fresh += f.fresh;
+            if (file.is_open()) file.write(reinterpret_cast<const char*>(f.bytes.data()), f.bytes.size());
+            n += f.bytes.size();
+        }
+        if (target) {
+            DestroyWindow(target);
+            try { video.next(false); return 2; }
+            catch (const std::runtime_error& e) { printf("Closed source: %s\n",e.what()); }
+        }
+        auto end = lr::qpc();
+        printf("frames=%d fresh=%d idr=%d bytes=%zu elapsed=%.3fs rate=%.2f fps\n",
+               frames, fresh, idr, n, double(end-start)/lr::freq(), double(frames)*lr::freq()/(end-start));
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "ERROR: %s\n", e.what());
+        return 1;
+    }
+}

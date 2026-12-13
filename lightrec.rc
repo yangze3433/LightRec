@@ -1,0 +1,35 @@
+#pragma code_page(65001)
+#include <windows.h>
+1 RT_MANIFEST "lightrec.manifest"
+101 ICON "normal.ico"
+102 ICON "record.ico"
+103 ICON "replay.ico"
+104 RCDATA "Intel-VPL-LICENSE.txt"
+#include "hotkeys.rc"
+#include "sound_picker.rc"
+#include "source_picker.rc"
+#include "format_picker.rc"
+
+1 VERSIONINFO
+FILEVERSION 1,4,1,0
+PRODUCTVERSION 1,4,1,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080404B0"
+    BEGIN
+      VALUE "FileDescription", "轻录 · 录屏与即时回放\0"
+      VALUE "ProductName", "轻录 LightRec\0"
+      VALUE "FileVersion", "1.4.1\0"
+      VALUE "ProductVersion", "1.4.1\0"
+      VALUE "InternalName", "LightRec\0"
+      VALUE "OriginalFilename", "LightRec.exe\0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x804, 1200
+  END
+END

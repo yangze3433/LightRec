@@ -17,7 +17,7 @@ inline void logError(std::string_view area, std::wstring_view message,
     try {
         SYSTEMTIME t;
         GetLocalTime(&t);
-        auto line = std::format("{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03} [LightRec 1.5.0] [{}] ",
+        auto line = std::format("{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03} [LightRec 1.5.1] [{}] ",
             t.wYear,t.wMonth,t.wDay,t.wHour,t.wMinute,t.wSecond,t.wMilliseconds,area);
         if (video) {
             line += std::format("[{} {}x{} {}fps {}Mbps {}] ",

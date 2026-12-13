@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,11 @@ struct VideoOptions {
     int width = WIDTH, height = HEIGHT, fps = FPS;
 };
 
+struct VideoError : std::runtime_error {
+    Encoder encoder;
+    VideoError(Encoder kind, const std::string& text) : std::runtime_error(text), encoder(kind) {}
+};
+
 struct Frame {
     std::vector<uint8_t> bytes;
     bool idr;
@@ -49,6 +55,8 @@ public:
     ~Video();
     Frame next(bool forceIdr, bool repeat = false, int64_t deadline = 0);
     std::string description() const;
+    std::string diagnostic() const;
+    std::string takeWarning();
     Encoder encoder() const;
 private:
     struct Impl;

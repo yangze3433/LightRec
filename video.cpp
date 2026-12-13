@@ -5,6 +5,8 @@
 #include <d3d11_1.h>
 #include <d3d10.h>
 #include <dxgi1_2.h>
+#include <dxcore.h>
+#include <utility>
 #include <wrl/client.h>
 #include "gpu_encoder.hpp"
 #include "h264.hpp"
@@ -14,6 +16,19 @@
 using Microsoft::WRL::ComPtr;
 namespace lr {
 namespace {
+// Read the selected adapter's version only when a diagnostic is requested.
+std::string driverVersion(const LUID& id) {
+    ComPtr<IDXCoreAdapterFactory> factory;
+    ComPtr<IDXCoreAdapter> adapter;
+    uint64_t version{};
+    auto hr = DXCoreCreateAdapterFactory(factory.GetAddressOf());
+    if (SUCCEEDED(hr)) hr = factory->GetAdapterByLuid(id, adapter.GetAddressOf());
+    if (SUCCEEDED(hr)) hr = adapter->GetProperty(DXCoreAdapterProperty::DriverVersion, &version);
+    if (FAILED(hr)) return std::format("unknown(0x{:08X})",DWORD(hr));
+    return std::format("{}.{}.{}.{}", version >> 48, (version >> 32) & 65535,
+                       (version >> 16) & 65535, version & 65535);
+}
+
 struct Timer {
     HANDLE handle = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
                                             TIMER_MODIFY_STATE | SYNCHRONIZE);
@@ -74,19 +89,35 @@ struct Video::Impl {
     int sw{}, sh{};
     UINT adapterIndex{};
     std::string info;
+    DXGI_ADAPTER_DESC1 adapterDesc{};
     int64_t index = 0;
     int sinceIdr = options.fps;
 
-    explicit Impl(VideoOptions opts) : options(opts) {
-        findDisplay();
-        try {
-            openEncoder();
-            openProcessor();
-        } catch (const std::exception& e) {
-            throw std::runtime_error(std::format("{} · {} · {}", e.what(), utf8(encoderLabel(kind)), info));
+    std::string diagnostic(const char* stage) const {
+        auto text = std::format("stage={} framesCompleted={} source={}x{} output={}x{}@{} encoder={}",
+            stage,index,sw,sh,options.width,options.height,options.fps,utf8(encoderLabel(kind)));
+        if (adapterDesc.VendorId) {
+            text += std::format(" gpu=\"{}\" pci={:04X}:{:04X} driver={}",
+                utf8(adapterDesc.Description),adapterDesc.VendorId,adapterDesc.DeviceId,
+                driverVersion(adapterDesc.AdapterLuid));
         }
-        if (options.source != Source::Desktop) makePattern();
-        else if (!window && options.pointer) cursor = std::make_unique<Cursor>(device.Get(),ctx.Get(),sw,sh);
+        if (device) text += std::format(" deviceRemoved=0x{:08X}",DWORD(device->GetDeviceRemovedReason()));
+        return text;
+    }
+
+    explicit Impl(VideoOptions opts) : options(opts) {
+        auto stage = "capture-init";
+        try {
+            findDisplay();
+            stage = "encoder-init";
+            openEncoder();
+            stage = "processor-init";
+            openProcessor();
+            if (options.source != Source::Desktop) makePattern();
+            else if (!window && options.pointer) cursor = std::make_unique<Cursor>(device.Get(),ctx.Get(),sw,sh);
+        } catch (const std::exception& e) {
+            throw VideoError(kind,std::format("{} | {}",e.what(),diagnostic(stage)));
+        }
     }
 
     void findDisplay() {
@@ -113,6 +144,7 @@ struct Video::Impl {
                 DXGI_OUTPUT_DESC d{};
                 check(display->GetDesc(&d), "读取显示器失败");
                 if (!d.AttachedToDesktop || ((byWindow || options.monitor.empty()) ? d.Monitor != target : options.monitor != d.DeviceName)) continue;
+                adapterDesc = desc;
                 kind = encoderFor(desc.VendorId);
                 if (kind == Encoder::None)
                     throw std::runtime_error(std::format("所选屏幕的显卡 {} 不支持 QSV、NVENC 或 AMF", utf8(desc.Description)));
@@ -304,21 +336,37 @@ struct Video::Impl {
     }
 
     Frame next(bool forceIdr, bool repeat, int64_t deadline) {
-        const bool fresh = !repeat && update();
         const bool key = forceIdr || sinceIdr >= options.fps;
-        encoder->submit(key, index, fresh);
-        if (deadline) timer.until(deadline);
-        auto bytes = encoder->receive();
-        const bool idr = checkAccessUnit(bytes, key);
-        sinceIdr = idr ? 1 : sinceIdr + 1;
-        ++index;
-        return {std::move(bytes), idr, fresh};
+        auto stage = "capture";
+        try {
+            const bool fresh = !repeat && update();
+            stage = "submit";
+            encoder->submit(key, index, fresh);
+            if (deadline) timer.until(deadline);
+            stage = "receive";
+            auto bytes = encoder->receive();
+            stage = "h264";
+            const bool idr = checkAccessUnit(bytes, key);
+            sinceIdr = idr ? 1 : sinceIdr + 1;
+            ++index;
+            return {std::move(bytes), idr, fresh};
+        } catch (const std::exception& e) {
+            auto text = std::format("{} | {} requestIDR={} repeat={}",e.what(),diagnostic(stage),key,repeat);
+            if (!encoder->warning.empty()) text += " | " + encoder->warning;
+            throw VideoError(kind,text);
+        }
     }
 };
 
 Video::Video(VideoOptions options) : impl_(std::make_unique<Impl>(options)) {}
 Video::~Video() = default;
 Frame Video::next(bool forceIdr, bool repeat, int64_t deadline) { return impl_->next(forceIdr, repeat, deadline); }
+std::string Video::takeWarning() {
+    auto& warning = impl_->encoder->warning;
+    if (warning.empty()) return {};
+    return std::exchange(warning,{}) + " | " + impl_->diagnostic("validated");
+}
 Encoder Video::encoder() const { return impl_->kind; }
 std::string Video::description() const { return impl_->info; }
+std::string Video::diagnostic() const { return impl_->diagnostic("ready"); }
 }

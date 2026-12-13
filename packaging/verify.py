@@ -1,6 +1,6 @@
 import win32com.client,os,ctypes,msilib as m
 from pathlib import Path
-path=Path.cwd()/'LightRec-1.5.0-win64.msi'
+path=Path.cwd()/'LightRec-1.5.1-win64.msi'
 ins=win32com.client.Dispatch('WindowsInstaller.Installer')
 ins.UILevel=2
 sess=ins.OpenPackage(str(path),1)
@@ -15,7 +15,7 @@ for p in ('ProductName','ProductVersion','ProductLanguage','ALLUSERS','Installed
 assert not prop('ALLUSERS')
 assert prop('ProductName')=='轻录 LightRec'
 assert prop('ProductLanguage')=='2052'
-assert prop('ProductVersion')=='1.5.0'
+assert prop('ProductVersion')=='1.5.1'
 assert Path(prop('INSTALLDIR'))==Path(os.environ['LOCALAPPDATA'])/'Programs'/'LightRec'
 # Simulate an upgrade using only in-memory MSI properties. Nothing is installed.
 sess=None

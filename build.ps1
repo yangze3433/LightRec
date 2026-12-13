@@ -41,7 +41,7 @@ try {
         Invoke-BuildStep lib.exe (@('/nologo',"/out:$lib") + $objects)
     }
     $flags = $common + @('/W4','/WX','/permissive-','/Zc:__cplusplus','/DUNICODE','/D_UNICODE','/DNOMINMAX','/DWIN32_LEAN_AND_MEAN','/D_WIN32_WINNT=0x0A00',"/I$src")
-    $link = @('/link','/OPT:REF','/OPT:ICF','/INCREMENTAL:NO','/DYNAMICBASE','/NXCOMPAT',$lib,'d3d11.lib','dxgi.lib','dxguid.lib','ole32.lib','user32.lib','advapi32.lib','gdi32.lib','cfgmgr32.lib','windowsapp.lib')
+    $link = @('/link','/OPT:REF','/OPT:ICF','/INCREMENTAL:NO','/DYNAMICBASE','/NXCOMPAT',$lib,'d3d11.lib','dxgi.lib','dxcore.lib','dxguid.lib','ole32.lib','user32.lib','advapi32.lib','gdi32.lib','cfgmgr32.lib','windowsapp.lib')
     $media = @('mfplat.lib','mfuuid.lib','wmcodecdspuuid.lib','shell32.lib','uuid.lib','oleaut32.lib','avrt.lib','mmdevapi.lib','gdiplus.lib','dwmapi.lib','gdi32.lib','user32.lib','comctl32.lib')
     if ($Target -notin @('AudioTest','HotkeysTest','Vpl')) {
         foreach ($entry in 'VS','ColorPS','MaskPS') {
@@ -83,6 +83,8 @@ try {
     }
     if ($Target -in @('VideoTest','All')) {
         Invoke-BuildStep cl.exe ($flags + $video + @("$src\tests\video_test.cpp",'/Fe:video_test.exe') + $link)
+        $videoObjects = $video | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_)+'.obj' }
+        Invoke-BuildStep cl.exe ($flags + $videoObjects + @("$src\tests\gpu_check.cpp",'/Fe:LightRec-GPU-Check.exe') + $link + @('shell32.lib','uuid.lib'))
     }
     if ($Target -in @('EngineTest','All')) {
         Invoke-BuildStep cl.exe ($flags + @("$src\tests\motion.cpp",'/Fe:motion.exe','/link','user32.lib','gdi32.lib','dwmapi.lib'))

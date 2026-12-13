@@ -9,7 +9,7 @@ u.GetThreadDesktop.restype=w.HANDLE
 u.GetThreadDesktop.argtypes=[w.DWORD]
 u.CloseDesktop.argtypes=[w.HANDLE]
 msi=c.WinDLL('msi')
-path=str(Path.cwd()/'LightRec-1.5.0-win64.msi')
+path=str(Path.cwd()/'LightRec-1.5.1-win64.msi')
 dialog=sys.argv[1]
 if dialog not in ['Welcome','Maintenance','Failure','Finished']:
     raise ValueError('Only UI dialogs are allowed')

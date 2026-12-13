@@ -2,6 +2,7 @@
 #include "h264.hpp"
 #include <array>
 #include "common.hpp"
+#include "nvenc_result.hpp"
 #include <fstream>
 #include <cstdio>
 #include <string>
@@ -10,6 +11,48 @@ static_assert(lr::encoderFor(0x8086) == lr::Encoder::Qsv);
 static_assert(lr::encoderFor(0x10de) == lr::Encoder::Nvenc);
 static_assert(lr::encoderFor(0x1002) == lr::Encoder::Amf);
 static_assert(lr::encoderFor(0x1414) == lr::Encoder::None);
+
+void checkNvencMetadata() {
+    lr::NvencOutput checker;
+    std::string warning;
+    uint8_t data[] = {0,0,1,0x41,0x88};
+    NV_ENC_LOCK_BITSTREAM good{};
+    good.bitstreamBufferPtr = data;
+    good.bitstreamSizeInBytes = sizeof(data);
+    good.pictureType = NV_ENC_PIC_TYPE_P;
+    good.frameIdx = 41;
+    good.outputTimeStamp = 41;
+    checker.validate(good,41,false,warning);
+    if (!warning.empty()) throw std::runtime_error("Unexpected NVENC warning");
+    auto unusual = good;
+    unusual.hwEncodeStatus = 0x1234;
+    checker.validate(unusual,41,false,warning);
+    if (warning.find("0x00001234")==warning.npos || warning.find("bufferPresent=true")==warning.npos)
+        throw std::runtime_error("NVENC status missing");
+    warning.clear();
+    checker.validate(unusual,41,false,warning);
+    if (!warning.empty()) throw std::runtime_error("NVENC repeated warning");
+    auto reject = [&](const NV_ENC_LOCK_BITSTREAM& b, std::string_view reason) {
+        try { checker.validate(b,41,false,warning); }
+        catch (const std::runtime_error& error) {
+            std::string_view text(error.what());
+            if (text.find(reason)==text.npos || text.find("inputPTS=41")==text.npos ||
+                text.find("hwEncodeStatus=")==text.npos || text.find("frameIdx=41")==text.npos)
+                throw;
+            return;
+        }
+        throw std::runtime_error("Invalid NVENC frame accepted");
+    };
+    auto b = unusual;
+    b.outputTimeStamp = 40;
+    reject(b,"outputPTS=40");
+    b = good; b.pictureType = NV_ENC_PIC_TYPE_B; reject(b,"pictureType=B(1)");
+    b = good; b.bitstreamBufferPtr = nullptr; reject(b,"bufferPresent=false");
+    b = good; b.bitstreamSizeInBytes = 0; reject(b,"bytes=0");
+    if (std::string_view(lr::nvStatusName(NV_ENC_ERR_INVALID_PARAM)) != "NV_ENC_ERR_INVALID_PARAM")
+        throw std::runtime_error("Wrong NVIDIA API status name");
+    puts("PASS NVENC simulated metadata, one warning and four rejection cases");
+}
 
 void checkPackets() {
     constexpr uint8_t idr[] = {0,0,0,1,9,16,0,0,1,0x67,100,0,0,1,0x68,1,0,0,1,6,9,0,0,0,1,0x65,7};
@@ -32,6 +75,7 @@ int main(int argc, char** argv) {
     try {
         SetConsoleOutputCP(CP_UTF8);
         checkPackets();
+        checkNvencMetadata();
         lr::VideoOptions opts;
         std::string mode = argc > 1 ? argv[1] : "pattern";
         opts.source = mode == "memory" ? lr::Source::Desktop :
@@ -132,7 +176,13 @@ int main(int argc, char** argv) {
         if (target) {
             DestroyWindow(target);
             try { video.next(false); return 2; }
-            catch (const std::runtime_error& e) { printf("Closed source: %s\n",e.what()); }
+            catch (const lr::VideoError& e) {
+                std::string_view detail(e.what());
+                if (e.encoder != video.encoder() || detail.find("stage=capture")==detail.npos ||
+                    detail.find("gpu=")==detail.npos || detail.find("driver=")==detail.npos ||
+                    detail.find("framesCompleted=")==detail.npos) throw;
+                printf("Closed source: %s\n",e.what());
+            }
         }
         auto end = lr::qpc();
         printf("frames=%d fresh=%d idr=%d bytes=%zu elapsed=%.3fs rate=%.2f fps\n",

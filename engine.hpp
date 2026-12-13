@@ -29,6 +29,8 @@ struct Notice {
     bool error;
     std::string message;
     std::filesystem::path file;
+    Encoder encoder = Encoder::None;
+    bool logOnly = false;
 };
 
 class Engine {

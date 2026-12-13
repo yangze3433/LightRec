@@ -1,17 +1,13 @@
 #include "gpu_encoder.hpp"
 #include "common.hpp"
-#include <nvEncodeAPI.h>
+#include "nvenc_result.hpp"
 #include <wrl/client.h>
 #include <bit>
 #include <array>
+#include <algorithm>
 
 namespace lr {
 namespace {
-void nvCheck(NVENCSTATUS status, const char* operation) {
-    if (status != NV_ENC_SUCCESS)
-        throw std::runtime_error(std::format("NVIDIA NVENC {}失败 (状态 {})", operation, int(status)));
-}
-
 struct Nvenc final : GpuEncoder {
     HMODULE driver{};
     NV_ENCODE_API_FUNCTION_LIST api{};
@@ -27,6 +23,25 @@ struct Nvenc final : GpuEncoder {
     bool locked = false;
     uint32_t width{}, height{};
     uint64_t timestamp{};
+    bool requestedKey{};
+    NvencOutput result;
+
+    void nvCheck(NVENCSTATUS status, const char* operation) const {
+        if (status == NV_ENC_SUCCESS) return;
+        auto text = std::format("NVENC {}失败 | {}({}) sdk=12.1 mode=sync preset=P1",operation,
+                                nvStatusName(status),int(status));
+        if (session && api.nvEncGetLastErrorString) {
+            const char* error = api.nvEncGetLastErrorString(session);
+            if (error && *error) {
+                // Driver diagnostics can include paths. Only keep short printable ASCII.
+                std::string_view reason(error);
+                if (reason.size() <= 512 && reason.find_first_of("\\/") == reason.npos &&
+                    std::ranges::all_of(reason,[](unsigned char c){ return c >= 32 && c < 127; }))
+                    text += std::format(" driverMessage=\"{}\"", reason);
+            }
+        }
+        throw std::runtime_error(text);
+    }
 
     ~Nvenc() override {
         // The factory owns this object before any driver resources are acquired.
@@ -157,7 +172,9 @@ struct Nvenc final : GpuEncoder {
         pic.inputWidth = pic.inputPitch = width;
         pic.inputHeight = height;
         pic.pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
+        pic.frameIdx = uint32_t(index);
         pic.inputTimeStamp = timestamp = uint64_t(index);
+        requestedKey = key;
         pic.inputDuration = 1;
         output = streams[timestamp % streams.size()];
         pic.outputBitstream = output;
@@ -169,19 +186,11 @@ struct Nvenc final : GpuEncoder {
         NV_ENC_LOCK_BITSTREAM bits{};
         bits.version = NV_ENC_LOCK_BITSTREAM_VER;
         bits.outputBitstream = output;
-        bits.doNotWait = 1;
-        const auto until = GetTickCount64() + 2000;
-        auto status = api.nvEncLockBitstream(session, &bits);
-        while (status == NV_ENC_ERR_LOCK_BUSY) {
-            if (GetTickCount64() >= until) throw std::runtime_error("NVIDIA NVENC 编码超时");
-            Sleep(1);
-            status = api.nvEncLockBitstream(session, &bits);
-        }
-        nvCheck(status, "读取编码结果");
+        // Synchronous sessions must wait for the encoder to finish the bitstream.
+        bits.doNotWait = 0;
+        nvCheck(api.nvEncLockBitstream(session, &bits), "读取编码结果 NvEncLockBitstream");
         locked = true;
-        if (bits.outputTimeStamp != timestamp || bits.pictureType == NV_ENC_PIC_TYPE_B ||
-            bits.hwEncodeStatus || !bits.bitstreamSizeInBytes || !bits.bitstreamBufferPtr)
-            throw std::runtime_error("NVIDIA NVENC 输出帧异常或发生重排");
+        result.validate(bits,timestamp,requestedKey,warning);
         const auto* start = static_cast<const uint8_t*>(bits.bitstreamBufferPtr);
         std::vector<uint8_t> bytes(start, start + bits.bitstreamSizeInBytes);
         nvCheck(api.nvEncUnlockBitstream(session, output), "释放编码结果");

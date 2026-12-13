@@ -119,9 +119,12 @@ struct App {
     }
 
     void message(std::wstring text, bool isError, bool alert = true, std::string_view area = "界面",
-                 lr::Encoder previous = lr::Encoder::None) {
-        if (isError) lr::logError(area,text,&options.video,
-            status.encoder == lr::Encoder::None ? previous : status.encoder);
+                 lr::Encoder encoder = lr::Encoder::None) {
+        if (isError) {
+            lr::logError(area,text,&options.video,encoder == lr::Encoder::None ? status.encoder : encoder);
+            // Keep the notification concise. The log retains every diagnostic field.
+            if (auto sep = text.find(L" | "); sep != text.npos) text.resize(sep);
+        }
         notice = std::move(text);
         failed = isError;
         InvalidateRect(button(ErrorLog),nullptr,FALSE);
@@ -182,13 +185,19 @@ struct App {
         }
         for (auto& n : notices) {
             auto msg = lr::wide(n.message);
+            if (n.logOnly) {
+                lr::logError("编码警告",msg,&options.video,n.encoder);
+                continue;
+            }
             if (!n.file.empty()) {
                 msg += L"    " + n.file.filename().wstring();
                 lastFile = n.file;
                 EnableWindow(button(Play),TRUE);
                 ShowWindow(button(Play),SW_SHOWNOACTIVATE);
             }
-            message(std::move(msg), n.error, true, "录制与回放", last.encoder);
+            auto encoder = n.encoder == lr::Encoder::None ? status.encoder : n.encoder;
+            message(std::move(msg), n.error, true, "录制与回放",
+                    encoder == lr::Encoder::None ? last.encoder : encoder);
         }
         if (restarting && !status.active() && !closing) {
             restarting = false;

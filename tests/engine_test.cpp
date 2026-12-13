@@ -53,6 +53,7 @@ struct Test {
         while (steady_clock::now() < deadline) {
             auto s = engine.status();
             for (auto& n : engine.notices()) {
+                if (n.logOnly) { printf("warning %s\n",n.message.c_str()); continue; }
                 if (n.error) {
                     if (!expectErrors) throw std::runtime_error(n.message);
                     printf("expected error: %s\n", n.message.c_str());

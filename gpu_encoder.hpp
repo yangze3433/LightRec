@@ -6,6 +6,7 @@ namespace lr {
 // One frame in flight. The caller writes an NV12 frame into this device's
 // texture only before submit or after receive completes.
 struct GpuEncoder {
+    std::string warning;
     virtual ~GpuEncoder() = default;
     virtual ID3D11Texture2D* target() const = 0;
     virtual void submit(bool key, int64_t index, bool fresh) = 0;

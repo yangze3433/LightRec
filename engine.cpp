@@ -414,6 +414,10 @@ struct Engine::Impl {
                     throw std::runtime_error("采集暂停超过两秒，请检查显卡负载或休眠状态");
                 s.capture(delay >= freq() / fps && s.state.frames > 0,
                           start + (s.state.frames + 1) * freq() / fps);
+                if (s.state.encoder == Encoder::Nvenc) {
+                    if (auto warning = s.video.takeWarning(); !warning.empty())
+                        notify({false,std::move(warning),{},s.state.encoder,true});
+                }
                 if (s.dirty || s.state.frames % (fps / 2) == 0) {
                     if (s.sound) {
                         s.state.audioPeak = s.sound->takePeak();
@@ -451,6 +455,9 @@ struct Engine::Impl {
             }
             try {
                 record(first);
+            } catch (const VideoError& e) {
+                notify({true, std::format("采集已停止 · {}", e.what()), {}, e.encoder}, true);
+                publish({});
             } catch (const std::exception& e) {
                 notify({true, std::format("采集已停止 · {}", e.what()), {}}, true);
                 publish({});

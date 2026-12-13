@@ -1,5 +1,5 @@
 #include "sound_picker.hpp"
-#include "common.hpp"
+#include "error_log.hpp"
 #include "panel.hpp"
 #include <audiopolicy.h>
 #include <mmdeviceapi.h>
@@ -283,7 +283,9 @@ struct Picker {
                     if (id==IDOK) save();
                     else { draft.apps=selected(); refresh(); }
                 } catch (const std::exception& e) {
-                    status(wide(e.what()),true);
+                    const auto text = wide(e.what());
+                    logError("声源",text);
+                    status(text,true);
                 }
             } else if (id==IDCANCEL) {
                 EndDialog(window,IDCANCEL);

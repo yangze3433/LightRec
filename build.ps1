@@ -91,7 +91,8 @@ try {
     $windowLibs = @('comctl32.lib','dwmapi.lib','gdiplus.lib')
     if ($Target -in @('HotkeysTest','All')) {
         Invoke-BuildStep rc.exe @('/nologo','/c65001',"/i$src",'/fo','hotkeys.res',"$src\hotkeys.rc")
-        Invoke-BuildStep cl.exe ($flags + @("$src\hotkeys.cpp","$src\tests\hotkeys_test.cpp",'hotkeys.res','/Fe:hotkeys_test.exe','/link','user32.lib','gdi32.lib') + $windowLibs)
+        Invoke-BuildStep cl.exe ($flags + @('/DLR_TEST_LOG',"$src\tests\error_log_test.cpp",'/Fe:error_log_test.exe'))
+        Invoke-BuildStep cl.exe ($flags + @('/DLR_TEST_LOG',"$src\hotkeys.cpp","$src\tests\hotkeys_test.cpp",'hotkeys.res','/Fe:hotkeys_test.exe','/link','user32.lib','gdi32.lib') + $windowLibs)
     }
     if ($Target -in @('App','UiTest','All')) {
         . "$src\icons.ps1"

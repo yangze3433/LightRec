@@ -14,6 +14,12 @@ Windows 11 x64 录屏与即时回放工具，按录制目标自动选择 Intel Q
 
 [使用说明](使用说明.md) · [MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
+## 安装与排错
+
+MSI 为当前用户安装。默认目录为 `%LOCALAPPDATA%\Programs\LightRec`，安装页可直接输入路径或点击「浏览」选择专用文件夹。需要免安装时，可解压 ZIP 运行。两种方式共用当前用户的配置。安装目录和视频保存目录互相独立。
+
+在主面板右下角或托盘菜单点「报错日志」查看 `%LOCALAPPDATA%\LightRec\logs\error.log`。日志仅保存在本机，记录报错时间、模块、错误说明和当时可用的视频参数。每份约 512 KiB，保留当前和上一份。反馈问题时请先检查内容，仅附上相关几行。
+
 ## 从源码构建
 
 需要带 C++ 桌面工作负载的 Visual Studio 2022、Windows SDK（含 fxc、rc）、PowerShell、curl.exe 和 tar.exe。本机用 MSVC 14.43、Windows SDK 10.0.22621.0 和 PowerShell 7 验证。程序自身使用静态 C++ 运行库，不需要 Python、FFmpeg 或安装服务。
@@ -27,6 +33,25 @@ Windows 11 x64 录屏与即时回放工具，按录制目标自动选择 Intel Q
 ```
 
 首次构建从 [Intel libvpl v2.15.0](https://github.com/intel/libvpl/tree/v2.15.0) 获取源码，按脚本里的 SHA-256 核验后静态编译调度库。Intel 路径只选驱动提供的 mfx-gen 硬件运行库。MIT 许可全文在 [Intel-VPL-LICENSE.txt](Intel-VPL-LICENSE.txt)，也嵌入了 EXE 资源 104。正式文件名为 LightRec.exe。带 Test 后缀的是仅使用生成画面和测试音的界面测试程序。
+
+### 构建 Windows 安装包
+
+在仓库根目录完成 App 构建后，使用 64 位 Python 3.11、pywin32、Pillow 和 Windows 自带的 makecab。下面的命令在构建目录生成 MSI，核对属性并在隔离桌面测试安装界面。测试不会安装软件。
+
+```powershell
+$project = (Get-Location).Path
+$installer = Join-Path $env:TEMP 'LightRecBuild\installer'
+New-Item -ItemType Directory -Path $installer -Force | Out-Null
+Copy-Item -Path '.\packaging\*.py' -Destination $installer
+Push-Location -LiteralPath $installer
+try {
+    python -X utf8 build_msi.py "$project"
+    python -X utf8 verify.py
+    python -X utf8 dialogs.py Welcome
+} finally {
+    Pop-Location
+}
+```
 
 ## 1.5 自动硬件编码
 
@@ -97,6 +122,7 @@ $bin = Join-Path $env:TEMP 'LightRecBuild'
 Push-Location -LiteralPath $bin
 try {
     .\hotkeys_test.exe
+    .\error_log_test.exe
     .\video_test.exe adapters
     .\video_test.exe isolation 30
     .\video_test.exe pattern 360

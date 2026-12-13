@@ -70,6 +70,13 @@ try {
     Test-ControlState 210 $false
     Test-ControlState 213 $true
     Save-Panel 'ui-idle'
+    Test-ControlState 216 $true
+    $log = Join-Path $Build 'ui-test/logs/error.log'
+    # Save before replay starts is rejected by the UI and exercises the local log.
+    Send-SyntheticControl 202
+    $entry = Get-Content -LiteralPath $log -Encoding utf8 -Tail 1
+    if ($entry -notmatch 'LightRec .*display .*fps .*Mbps .*请先开启即时回放') { throw 'Missing replay error' }
+    $logTime = (Get-Item -LiteralPath $log).LastWriteTimeUtc
     Test-ControlState 215 $true
     Test-ControlState 214 $true
     Test-ControlState 206 $true
@@ -88,6 +95,7 @@ try {
     Send-SyntheticControl 200
     Start-Sleep -Milliseconds 2200
     Save-Panel 'ui-record'
+    Test-ControlState 216 $true
     Test-ControlState 215 $false
     Test-ControlState 214 $false
     Test-ControlState 206 $false
@@ -111,4 +119,5 @@ try {
 if ($app.ExitCode -ne 0) {throw "Test exit code $($app.ExitCode)"}
 $files = @(Get-ChildItem -LiteralPath "$Build\ui-test\clips" -File | Where-Object {$_.LastWriteTime -ge $start})
 if ($files.Count -ne 2 -or ($files | Where-Object {$_.Extension -ne '.mp4'})) { throw 'Expected two finished clips' }
+if ((Get-Item -LiteralPath $log).LastWriteTimeUtc -ne $logTime) { throw 'Unexpected log writes during normal use' }
 $files | Select-Object Name,Length

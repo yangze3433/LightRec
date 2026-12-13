@@ -79,8 +79,12 @@ struct Video::Impl {
 
     explicit Impl(VideoOptions opts) : options(opts) {
         findDisplay();
-        openEncoder();
-        openProcessor();
+        try {
+            openEncoder();
+            openProcessor();
+        } catch (const std::exception& e) {
+            throw std::runtime_error(std::format("{} · {} · {}", e.what(), utf8(encoderLabel(kind)), info));
+        }
         if (options.source != Source::Desktop) makePattern();
         else if (!window && options.pointer) cursor = std::make_unique<Cursor>(device.Get(),ctx.Get(),sw,sh);
     }

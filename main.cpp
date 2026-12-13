@@ -1,5 +1,5 @@
 #include "common.hpp"
-#include "settings.hpp"
+#include "error_log.hpp"
 #include "panel.hpp"
 #include "hotkeys.hpp"
 #include "sound_picker.hpp"
@@ -75,7 +75,7 @@ struct App {
         if (id == Record || id == Replay) return !status.starting;
         if (id == Save) return canSave();
         if (id == Play) return !lastFile.empty();
-        return id == Open || id == Keybinds || !locked();
+        return id == Open || id == ErrorLog || id == Keybinds || !locked();
     }
     std::wstring key(Id id) const {
         if (keys.ready(id) || !IsWindowEnabled(hwnd)) return keys.label(id);
@@ -111,15 +111,20 @@ struct App {
             inTray = true;
             trayError = false;
         } else {
+            if (!trayError) lr::logError("托盘",L"系统托盘不可用");
             inTray = false;
             trayError = true;
             if (!IsWindowVisible(hwnd) && !create) restore();
         }
     }
 
-    void message(std::wstring text, bool isError, bool alert = true) {
+    void message(std::wstring text, bool isError, bool alert = true, std::string_view area = "界面",
+                 lr::Encoder previous = lr::Encoder::None) {
+        if (isError) lr::logError(area,text,&options.video,
+            status.encoder == lr::Encoder::None ? previous : status.encoder);
         notice = std::move(text);
         failed = isError;
+        InvalidateRect(button(ErrorLog),nullptr,FALSE);
         KillTimer(hwnd, TIMER_NOTICE);
         if (!failed && IsWindowVisible(hwnd)) SetTimer(hwnd, TIMER_NOTICE, 6000, nullptr);
         if (closing && isError) {
@@ -183,7 +188,7 @@ struct App {
                 EnableWindow(button(Play),TRUE);
                 ShowWindow(button(Play),SW_SHOWNOACTIVATE);
             }
-            message(std::move(msg), n.error);
+            message(std::move(msg), n.error, true, "录制与回放", last.encoder);
         }
         if (restarting && !status.active() && !closing) {
             restarting = false;
@@ -305,6 +310,15 @@ struct App {
             redraw();
             break;
         case Open: lr::openFolder(hwnd,options.folder); break;
+        case ErrorLog: {
+            const auto log = lr::errorLogPath();
+            if (!lr::fs::exists(log)) {
+                message(L"暂无报错日志，发生错误时会自动记录。",false);
+            } else if (reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd,L"open",log.c_str(),nullptr,nullptr,SW_SHOWNORMAL)) <= 32) {
+                lr::openFolder(hwnd,log.parent_path());
+            }
+            break;
+        }
         case Play:
             if (reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd,L"open",lastFile.c_str(),nullptr,nullptr,SW_SHOWNORMAL)) <= 32)
                 throw std::runtime_error("无法播放，请检查文件和默认播放器");
@@ -327,6 +341,8 @@ struct App {
         menu.item(Keybinds,L"更改键位");
         menu.item(Open,L"打开保存目录");
         if (!lastFile.empty()) menu.item(Play,L"播放上段");
+        menu.item(ErrorLog,L"报错日志");
+        menu.line();
         menu.item(Exit,status.recording ? L"保存录制并退出" : L"退出轻录");
         POINT p;
         GetCursorPos(&p);
@@ -383,11 +399,11 @@ struct App {
         c.text(L"视频码率",213,236,142,26,13,SECOND);
         c.text(L"回放时长",376,236,148,26,13,SECOND);
         c.line(24,364,504,1,EDGE);
-        const int footerWidth = lastFile.empty() ? 504 : 398;
+        const int footerWidth = lastFile.empty() ? 410 : 322;
         if (!notice.empty()) {
             c.text(notice,24,419,footerWidth,31,12,failed ? RED : TEAL);
         } else if (trayError) {
-            c.text(L"系统托盘不可用，最小化后请从任务栏恢复。",24,419,504,31,12,RED);
+            c.text(L"系统托盘不可用，最小化后请从任务栏恢复。",24,419,footerWidth,31,12,RED);
         } else {
             std::wstring hint = L"自动选择硬编码器    ·    最小化到托盘，关闭窗口退出。";
             if (closing) hint = L"正在完成写入，请稍候…";
@@ -459,9 +475,10 @@ struct App {
         } else if (id == Open) {
             c.box(0,0,float(w),float(h),8,fill);
             c.text(L"打开目录",0,0,w,h,14,fg,500,DT_CENTER);
-        } else if (id == Play) {
+        } else if (id == Play || id == ErrorLog) {
             if (hot) c.box(0,0,float(w),float(h),8,SURFACE);
-            c.text(L"播放上段",0,0,w,h,13,TEAL,500,DT_CENTER);
+            if (id == Play) c.text(L"播放上段",0,0,w,h,13,TEAL,500,DT_CENTER);
+            else c.text(L"报错日志",0,0,w,h,13,failed ? RED : hot ? TEAL : SECOND,500,DT_CENTER);
         } else {
             c.box(0,0,float(w),float(h),8,fill);
             auto str = id == Fit ? std::wstring(options.video.crop ? L"裁切铺满" : L"完整画面")
@@ -508,18 +525,18 @@ struct App {
             lr::loadOptions(options);
         } catch (const std::exception& e) {
             options.audio.system = false;
-            message(lr::wide(e.what()),true,false);
+            message(lr::wide(e.what()),true,false,"读取设置");
         }
         try {
             keys.start(hwnd,lr::settingsFile().parent_path() / L"hotkeys.txt");
             for (auto id : {Record, Replay, Save}) {
                 if (!keys.ready(id)) {
-                    message(keys.label(id) + L" 已被占用，请点击“更改键位”",true,false);
+                    message(keys.label(id) + L" 已被占用，请点击“更改键位”",true,false,"快捷键");
                     break;
                 }
             }
         } catch (const std::exception& e) {
-            message(lr::wide(e.what()),true,false);
+            message(lr::wide(e.what()),true,false,"快捷键");
         }
         redraw();
     }
@@ -568,7 +585,7 @@ struct App {
             break;
         case WM_COMMAND:
             if (LOWORD(w) == IDCANCEL) { minimize(); return 0; }
-            if (LOWORD(w) >= Record && LOWORD(w) <= OutputFormat) invoke(Id(LOWORD(w)));
+            if (LOWORD(w) >= Record && LOWORD(w) <= ErrorLog) invoke(Id(LOWORD(w)));
             return 0;
         case WM_HOTKEY:
             if (IsWindowEnabled(hwnd) && w >= Record && w <= Save && keys.ready(int(w))) invoke(Id(w));
@@ -608,6 +625,7 @@ struct App {
             return app->handle(msg,w,l);
         } catch (const std::exception& e) {
             if (msg == WM_CREATE) {
+                lr::logError("创建主窗口",lr::wide(e.what()));
                 MessageBoxW(hwnd,lr::wide(e.what()).c_str(),TITLE,MB_ICONERROR);
                 return -1;
             }
@@ -675,6 +693,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show) {
         App app(instance);
         result = app.run(show);
     } catch (const std::exception& e) {
+        lr::logError("启动",lr::wide(e.what()));
         MessageBoxW(nullptr,lr::wide(e.what()).c_str(),TITLE,MB_ICONERROR);
     }
     if (token) Gdiplus::GdiplusShutdown(token);

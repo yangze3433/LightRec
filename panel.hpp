@@ -17,7 +17,7 @@ constexpr COLORREF rgb(Ink c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 
 constexpr int W = 552, H = 460;
 enum Id : int {
     Record = 200, Replay, Save, Fit, Bitrate, Duration, Sound, Pointer, Folder, Open,
-    Play, Restore, Exit, Keybinds, InputSource, OutputFormat
+    Play, Restore, Exit, Keybinds, InputSource, OutputFormat, ErrorLog
 };
 struct Box { Id id; int x, y, w, h; const wchar_t* label; };
 constexpr Box buttons[] {
@@ -34,7 +34,8 @@ constexpr Box buttons[] {
     {Keybinds, 376, 318, 152, 36, L"更改键位"},
     {Folder,    24, 377, 395, 38, L"更改保存位置"},
     {Open,     430, 377,  98, 38, L"打开目录"},
-    {Play,     433, 419,  95, 31, L"播放上段"}
+    {Play,     354, 419,  86, 31, L"播放上段"},
+    {ErrorLog, 442, 419,  86, 31, L"报错日志"}
 };
 
 inline int px(int logical, UINT dpi) { return MulDiv(logical, int(dpi), 96); }

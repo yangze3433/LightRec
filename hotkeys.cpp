@@ -1,5 +1,5 @@
 #include "hotkeys.hpp"
-#include "common.hpp"
+#include "error_log.hpp"
 #include "panel.hpp"
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -260,7 +260,9 @@ struct Hotkeys::Editor {
                     EndDialog(window,IDOK);
                 } catch (const std::exception& e) {
                     host.stop(); // Release any new keys reserved before a conflict or write failure.
-                    status(wide(e.what()).c_str(),true);
+                    const auto text = wide(e.what());
+                    logError("快捷键",text);
+                    status(text.c_str(),true);
                 }
             }
             return TRUE;
